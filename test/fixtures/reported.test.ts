@@ -1,4 +1,4 @@
-// expected-findings: 31
+// expected-findings: 34
 import { test, describe, it } from 'node:test';
 
 test.only('focused', () => {});
@@ -43,3 +43,8 @@ test.describe.skip(() => { test('a', () => {}); });
 test.describe.fixme(() => {});
 test.skip('a', () => {}); test.skip('b', () => {}); // skip-reason: b
 test.only('focused despite reason', () => {}); // skip-reason: not for focused
+test('subtests', (t) => {
+  t.test('focused sub', { only: true }, () => {});
+  t.test('skipped sub', { skip: true }, () => {});
+  t.test('nested', (t2) => { t2.skip(); });
+});

@@ -9,7 +9,7 @@ export const NO_DISABLED_TESTS = 'no-disabled-tests';
 const plugin = {
   meta: {
     name: 'eslint-plugin-test-guard',
-    version: '0.1.0',
+    version: '0.2.0',
   },
   rules: {
     [NO_DISABLED_TESTS]: noDisabledTests,

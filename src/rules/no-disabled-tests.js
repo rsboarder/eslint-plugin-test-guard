@@ -9,14 +9,26 @@
  * @property {FindingKind} kind
  * @property {any} node
  * @property {string} form
- * @property {boolean} conditional
- * @property {boolean} inlineReason
+ * @property {Excuse} excuse
+ */
+
+/**
+ * What the code itself says about a DISABLED finding, before options and comments
+ * are applied: nothing, a runtime condition, or an inline reason string.
+ * @typedef {'none' | 'conditional' | 'inlineReason'} Excuse
  */
 
 /** @type {Readonly<Record<'FOCUSED' | 'DISABLED', FindingKind>>} */
 const FindingKind = Object.freeze({
   FOCUSED: 'FOCUSED',
   DISABLED: 'DISABLED',
+});
+
+/** @type {Readonly<Record<'NONE' | 'CONDITIONAL' | 'INLINE_REASON', Excuse>>} */
+const Excuse = Object.freeze({
+  NONE: 'none',
+  CONDITIONAL: 'conditional',
+  INLINE_REASON: 'inlineReason',
 });
 
 /** @type {Readonly<Record<FindingKind, string>>} */
@@ -330,7 +342,7 @@ function isTestDeclarationCall(callNode, fn) {
   if (!contextCall || contextCall.propertyName !== 'test') {
     return false;
   }
-  return findContextSkipInfo(callNode, contextCall.parameterName) !== null;
+  return findOwningTestCallback(callNode, contextCall.parameterName) !== null;
 }
 
 function isTestCallback(fn, paramName) {
@@ -350,11 +362,11 @@ function isTestCallback(fn, paramName) {
  * The walk stops at the first function that binds the parameter name: a shadowing
  * callback is not the test callback.
  */
-function findContextSkipInfo(node, paramName) {
+function findOwningTestCallback(node, paramName) {
   let parent = node.parent;
   while (parent) {
     if (isFunctionNode(parent) && functionBindsParameter(parent, paramName)) {
-      return isTestCallback(parent, paramName) ? { testFunction: parent } : null;
+      return isTestCallback(parent, paramName) ? parent : null;
     }
     parent = parent.parent;
   }
@@ -407,11 +419,23 @@ function isLiteralNode(node) {
  * @param {FindingKind} kind
  * @param {any} node
  * @param {string} form
- * @param {{ conditional?: boolean, inlineReason?: boolean }} [facts]
+ * @param {Excuse} [excuse]
  * @returns {Finding}
  */
-function createFinding(kind, node, form, facts = {}) {
-  return { kind, node, form, conditional: facts.conditional ?? false, inlineReason: facts.inlineReason ?? false };
+function createFinding(kind, node, form, excuse = Excuse.NONE) {
+  return { kind, node, form, excuse };
+}
+
+/**
+ * `{ skip: 'why' }` carries an inline reason, `{ skip: isCI }` a runtime condition,
+ * `{ skip: true }` neither.
+ * @returns {Excuse}
+ */
+function classifyOptionValueExcuse(value) {
+  if (isNonEmptyStringLiteral(value) || isNonEmptyTemplateLiteral(value)) {
+    return Excuse.INLINE_REASON;
+  }
+  return isLiteralNode(value) ? Excuse.NONE : Excuse.CONDITIONAL;
 }
 
 /**
@@ -431,8 +455,8 @@ function classifyChainCall(node, chain) {
   if (disabledProperty) {
     const lastProperty = chain.properties[chain.properties.length - 1];
     const isRuntimeSkip = disabledProperty === lastProperty && RUNTIME_SKIP_PROPERTIES.has(disabledProperty) && !isDeclarationCall(node, chain);
-    const conditional = isRuntimeSkip && isRuntimeSkipConditional(node);
-    return [createFinding(FindingKind.DISABLED, node, chainName, { conditional })];
+    const excuse = isRuntimeSkip && isRuntimeSkipConditional(node) ? Excuse.CONDITIONAL : Excuse.NONE;
+    return [createFinding(FindingKind.DISABLED, node, chainName, excuse)];
   }
 
   if (isDeclarationWithoutBody(node, chain)) {
@@ -460,13 +484,13 @@ function collectOptionsFindings(node, chainName, sourceCode) {
         if (isLiteralFalse(property.value)) {
           continue;
         }
-        const inlineReason = isNonEmptyStringLiteral(property.value) || isNonEmptyTemplateLiteral(property.value);
-        const conditional = !isLiteralNode(property.value);
         findings.push(
-          createFinding(FindingKind.DISABLED, property, `${chainName}({ ${keyName}: ${sourceCode.getText(property.value)} })`, {
-            conditional,
-            inlineReason,
-          }),
+          createFinding(
+            FindingKind.DISABLED,
+            property,
+            `${chainName}({ ${keyName}: ${sourceCode.getText(property.value)} })`,
+            classifyOptionValueExcuse(property.value),
+          ),
         );
       }
     }
@@ -490,16 +514,19 @@ function collectContextFindings(node, sourceCode) {
   if (!isSubtest && !CONTEXT_SKIP_PROPERTIES.has(propertyName)) {
     return [];
   }
-  if (!findContextSkipInfo(node, parameterName)) {
+  if (!findOwningTestCallback(node, parameterName)) {
     return [];
   }
   if (isSubtest) {
     return collectOptionsFindings(node, `${parameterName}.test`, sourceCode);
   }
   return [
-    createFinding(FindingKind.DISABLED, node, `${parameterName}.${propertyName}`, {
-      conditional: isRuntimeSkipConditional(node),
-    }),
+    createFinding(
+      FindingKind.DISABLED,
+      node,
+      `${parameterName}.${propertyName}`,
+      isRuntimeSkipConditional(node) ? Excuse.CONDITIONAL : Excuse.NONE,
+    ),
   ];
 }
 
@@ -518,10 +545,10 @@ function isExcused(finding, { allowConditionalSkip, ignoreReasons }, hasCommentR
   if (finding.kind === FindingKind.FOCUSED) {
     return false;
   }
-  if (finding.conditional && allowConditionalSkip) {
+  if (finding.excuse === Excuse.CONDITIONAL && allowConditionalSkip) {
     return true;
   }
-  if (finding.inlineReason && !ignoreReasons) {
+  if (finding.excuse === Excuse.INLINE_REASON && !ignoreReasons) {
     return true;
   }
   return !ignoreReasons && hasCommentReason();

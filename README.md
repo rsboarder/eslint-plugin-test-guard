@@ -86,7 +86,9 @@ function (`test.describe.skip(() => { ... })`).
 Known gap: `it.skip(c.name, runCase)` — a non-literal title with the body passed by reference —
 is not recognized as a declaration and is treated as a runtime skip. The same holds with options in
 between (`test.skip(name, { timeout: 5 }, () => {})`). Also not seen: aliased imports
-(`import { test as base } ...; base.only(...)`).
+(`import { test as base } ...; base.only(...)`), and a node:test subtest whose call is chained
+(`t.test('sub', { skip: true }, fn).then(...)`): only a subtest called as a statement or awaited is
+checked.
 
 ## The `skip-reason:` convention
 

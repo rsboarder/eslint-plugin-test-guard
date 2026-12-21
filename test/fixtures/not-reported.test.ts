@@ -62,3 +62,8 @@ test('destructured shadow', (t) => {
   t.plan(1);
   items.forEach(({ t }) => t.skip());
 });
+test('subtests without findings', (t) => {
+  t.test('plain sub', () => {});
+  t.test('reasoned sub', { skip: 'flaky upstream' }, () => {});
+});
+helpers.test('not a context', { only: true }, () => {});
