@@ -9,6 +9,8 @@
  * @property {FindingKind} kind
  * @property {any} node
  * @property {string} form
+ * @property {boolean} conditional
+ * @property {boolean} inlineReason
  */
 
 /** @type {Readonly<Record<'FOCUSED' | 'DISABLED', FindingKind>>} */
@@ -186,8 +188,33 @@ function isOwnLineComment(sourceCode, comment) {
   return lineText.slice(0, comment.loc.start.column).trim() === '';
 }
 
-function hasSkipReasonComment(context, statement) {
-  const sourceCode = context.sourceCode;
+function addCommentToLine(commentsByLine, line, comment) {
+  const comments = commentsByLine.get(line);
+  if (comments) {
+    comments.push(comment);
+  } else {
+    commentsByLine.set(line, [comment]);
+  }
+}
+
+/**
+ * Indexes the `// skip-reason:` comments by the lines they start and end on,
+ * so a finding looks up candidates without scanning every comment.
+ */
+function indexSkipReasonComments(sourceCode) {
+  const byStartLine = new Map();
+  const byEndLine = new Map();
+  for (const comment of sourceCode.getAllComments()) {
+    if (!SKIP_REASON_PATTERN.test(comment.value)) {
+      continue;
+    }
+    addCommentToLine(byStartLine, comment.loc.start.line, comment);
+    addCommentToLine(byEndLine, comment.loc.end.line, comment);
+  }
+  return { byStartLine, byEndLine };
+}
+
+function hasSkipReasonComment(statement, sourceCode, skipReasonComments) {
   const statementStartLine = statement.loc.start.line;
   const statementEndLine = statement.loc.end.line;
   const statementRange = statement.range;
@@ -197,27 +224,25 @@ function hasSkipReasonComment(context, statement) {
       ? statementParent.loc.start.line
       : null;
 
-  for (const comment of sourceCode.getAllComments()) {
-    if (!SKIP_REASON_PATTERN.test(comment.value)) {
-      continue;
-    }
-    const commentStartLine = comment.loc.start.line;
-    const commentEndLine = comment.loc.end.line;
-    const commentRange = comment.range;
-    if (commentEndLine === statementStartLine - 1 && isOwnLineComment(sourceCode, comment)) {
+  for (const comment of skipReasonComments.byEndLine.get(statementStartLine - 1) ?? []) {
+    if (isOwnLineComment(sourceCode, comment)) {
       return true;
     }
-    if (exportStartLine !== null && commentEndLine === exportStartLine - 1 && isOwnLineComment(sourceCode, comment)) {
+  }
+  if (exportStartLine !== null) {
+    for (const comment of skipReasonComments.byEndLine.get(exportStartLine - 1) ?? []) {
+      if (isOwnLineComment(sourceCode, comment)) {
+        return true;
+      }
+    }
+  }
+  for (const comment of skipReasonComments.byStartLine.get(statementStartLine) ?? []) {
+    if (comment.range[0] >= statementRange[0] && comment.range[1] <= statementRange[1]) {
       return true;
     }
-    if (commentStartLine === statementStartLine && commentRange[0] >= statementRange[0] && commentRange[1] <= statementRange[1]) {
-      return true;
-    }
-    if (
-      commentStartLine === statementEndLine &&
-      commentRange[0] >= statementRange[1] &&
-      sourceCode.text.slice(statementRange[1], commentRange[0]).trim() === ''
-    ) {
+  }
+  for (const comment of skipReasonComments.byStartLine.get(statementEndLine) ?? []) {
+    if (comment.range[0] >= statementRange[1] && sourceCode.text.slice(statementRange[1], comment.range[0]).trim() === '') {
       return true;
     }
   }
@@ -332,38 +357,47 @@ function isLiteralNode(node) {
 }
 
 /**
- * @returns {Finding | null}
+ * @param {FindingKind} kind
+ * @param {any} node
+ * @param {string} form
+ * @param {{ conditional?: boolean, inlineReason?: boolean }} [facts]
+ * @returns {Finding}
  */
-function classifyChainCall(node, chain, allowConditionalSkip) {
+function createFinding(kind, node, form, facts = {}) {
+  return { kind, node, form, conditional: facts.conditional ?? false, inlineReason: facts.inlineReason ?? false };
+}
+
+/**
+ * @returns {Finding[]}
+ */
+function classifyChainCall(node, chain) {
   const chainName = formatChain(chain);
 
   if (FOCUSED_GLOBALS.has(chain.rootName) || chain.properties.includes('only')) {
-    return { kind: FindingKind.FOCUSED, node, form: chainName };
+    return [createFinding(FindingKind.FOCUSED, node, chainName)];
   }
   if (DISABLED_GLOBALS.has(chain.rootName)) {
-    return { kind: FindingKind.DISABLED, node, form: chainName };
+    return [createFinding(FindingKind.DISABLED, node, chainName)];
   }
 
   const disabledProperty = chain.properties.find((name) => DISABLED_CHAIN_PROPERTIES.has(name));
   if (disabledProperty) {
     const lastProperty = chain.properties[chain.properties.length - 1];
     const isRuntimeSkip = disabledProperty === lastProperty && RUNTIME_SKIP_PROPERTIES.has(disabledProperty) && !isDeclarationCall(node, chain);
-    if (isRuntimeSkip && isRuntimeSkipConditional(node) && allowConditionalSkip) {
-      return null;
-    }
-    return { kind: FindingKind.DISABLED, node, form: chainName };
+    const conditional = isRuntimeSkip && isRuntimeSkipConditional(node);
+    return [createFinding(FindingKind.DISABLED, node, chainName, { conditional })];
   }
 
   if (isDeclarationWithoutBody(node, chain)) {
-    return { kind: FindingKind.DISABLED, node, form: chainName };
+    return [createFinding(FindingKind.DISABLED, node, chainName)];
   }
-  return null;
+  return [];
 }
 
 /**
  * @returns {Finding[]}
  */
-function collectOptionsFindings(node, chainName, sourceCode, ignoreReasons, allowConditionalSkip) {
+function collectOptionsFindings(node, chainName, sourceCode) {
   const findings = [];
   for (const argument of node.arguments) {
     if (argument.type !== 'ObjectExpression') {
@@ -373,21 +407,75 @@ function collectOptionsFindings(node, chainName, sourceCode, ignoreReasons, allo
       const keyName = getPropertyKeyName(property);
       if (keyName === 'only') {
         if (!isLiteralFalse(property.value)) {
-          findings.push({ kind: FindingKind.FOCUSED, node: property, form: `${chainName}({ ${keyName}: ${sourceCode.getText(property.value)} })` });
+          findings.push(createFinding(FindingKind.FOCUSED, property, `${chainName}({ ${keyName}: ${sourceCode.getText(property.value)} })`));
         }
       } else if (keyName === 'skip' || keyName === 'todo') {
-        const isReasonValue = isNonEmptyStringLiteral(property.value) || isNonEmptyTemplateLiteral(property.value);
-        if (isLiteralFalse(property.value) || (!ignoreReasons && isReasonValue)) {
+        if (isLiteralFalse(property.value)) {
           continue;
         }
-        if (!isLiteralNode(property.value) && allowConditionalSkip) {
-          continue;
-        }
-        findings.push({ kind: FindingKind.DISABLED, node: property, form: `${chainName}({ ${keyName}: ${sourceCode.getText(property.value)} })` });
+        const inlineReason = isNonEmptyStringLiteral(property.value) || isNonEmptyTemplateLiteral(property.value);
+        const conditional = !isLiteralNode(property.value);
+        findings.push(
+          createFinding(FindingKind.DISABLED, property, `${chainName}({ ${keyName}: ${sourceCode.getText(property.value)} })`, {
+            conditional,
+            inlineReason,
+          }),
+        );
       }
     }
   }
   return findings;
+}
+
+/**
+ * @returns {Finding[]}
+ */
+function collectContextSkipFindings(node) {
+  const callee = node.callee;
+  if (callee.type !== 'MemberExpression') {
+    return [];
+  }
+  const parameter = callee.object;
+  if (parameter.type !== 'Identifier') {
+    return [];
+  }
+  const propertyName = getMemberPropertyName(callee);
+  if (!CONTEXT_SKIP_PROPERTIES.has(propertyName)) {
+    return [];
+  }
+  const contextSkipInfo = findContextSkipInfo(node, parameter.name);
+  if (!contextSkipInfo) {
+    return [];
+  }
+  return [
+    createFinding(FindingKind.DISABLED, node, `${parameter.name}.${propertyName}`, {
+      conditional: isRuntimeSkipConditional(node),
+    }),
+  ];
+}
+
+/**
+ * The single excuse policy for a finding. FOCUSED is never excused; DISABLED is
+ * excused by a conditional skip, an inline reason, or a `// skip-reason:` comment,
+ * depending on the options. The comment is looked up only when the earlier excuses
+ * did not already apply.
+ *
+ * @param {Finding} finding
+ * @param {{ allowConditionalSkip: boolean, ignoreReasons: boolean }} options
+ * @param {() => boolean} hasCommentReason
+ * @returns {boolean}
+ */
+function isExcused(finding, { allowConditionalSkip, ignoreReasons }, hasCommentReason) {
+  if (finding.kind === FindingKind.FOCUSED) {
+    return false;
+  }
+  if (finding.conditional && allowConditionalSkip) {
+    return true;
+  }
+  if (finding.inlineReason && !ignoreReasons) {
+    return true;
+  }
+  return !ignoreReasons && hasCommentReason();
 }
 
 /** @type {import('eslint').Rule.RuleModule} */
@@ -414,53 +502,30 @@ export default {
   },
 
   create(context) {
-    const allowConditionalSkip = context.options[0]?.allowConditionalSkip ?? true;
-    const ignoreReasons = context.options[0]?.ignoreReasons ?? false;
+    const options = {
+      allowConditionalSkip: context.options[0]?.allowConditionalSkip ?? true,
+      ignoreReasons: context.options[0]?.ignoreReasons ?? false,
+    };
     const sourceCode = context.sourceCode;
+    let skipReasonComments = null;
 
-    function reportFinding(finding, statement) {
-      if (finding.kind === FindingKind.DISABLED && !ignoreReasons && hasSkipReasonComment(context, statement)) {
-        return;
-      }
-      context.report({
-        node: finding.node,
-        messageId: finding.kind === FindingKind.FOCUSED ? 'focused' : 'disabled',
-        data: { form: finding.form },
-      });
+    function hasCommentReason(statement) {
+      skipReasonComments ??= indexSkipReasonComments(sourceCode);
+      return hasSkipReasonComment(statement, sourceCode, skipReasonComments);
     }
 
-    function checkTestCall(node, chain) {
+    function reportFindings(node, findings) {
       const statement = findContainingStatement(node);
-      const chainFinding = classifyChainCall(node, chain, allowConditionalSkip);
-      if (chainFinding) {
-        reportFinding(chainFinding, statement);
+      for (const finding of findings) {
+        if (isExcused(finding, options, () => hasCommentReason(statement))) {
+          continue;
+        }
+        context.report({
+          node: finding.node,
+          messageId: finding.kind === FindingKind.FOCUSED ? 'focused' : 'disabled',
+          data: { form: finding.form },
+        });
       }
-      for (const optionFinding of collectOptionsFindings(node, formatChain(chain), sourceCode, ignoreReasons, allowConditionalSkip)) {
-        reportFinding(optionFinding, statement);
-      }
-    }
-
-    function checkContextSkipCall(node) {
-      const callee = node.callee;
-      if (callee.type !== 'MemberExpression') {
-        return;
-      }
-      const parameter = callee.object;
-      if (parameter.type !== 'Identifier') {
-        return;
-      }
-      const propertyName = getMemberPropertyName(callee);
-      if (!CONTEXT_SKIP_PROPERTIES.has(propertyName)) {
-        return;
-      }
-      const contextSkipInfo = findContextSkipInfo(node, parameter.name);
-      if (!contextSkipInfo) {
-        return;
-      }
-      if (isRuntimeSkipConditional(node) && allowConditionalSkip) {
-        return;
-      }
-      reportFinding({ kind: FindingKind.DISABLED, node, form: `${parameter.name}.${propertyName}` }, findContainingStatement(node));
     }
 
     return {
@@ -470,10 +535,13 @@ export default {
         }
         const chain = parseCalleeChain(node.callee);
         if (chain && isTestCallChain(chain)) {
-          checkTestCall(node, chain);
+          reportFindings(node, [
+            ...classifyChainCall(node, chain),
+            ...collectOptionsFindings(node, formatChain(chain), sourceCode),
+          ]);
           return;
         }
-        checkContextSkipCall(node);
+        reportFindings(node, collectContextSkipFindings(node));
       },
     };
   },
