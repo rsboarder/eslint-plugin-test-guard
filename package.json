@@ -1,0 +1,32 @@
+{
+  "name": "eslint-plugin-test-guard",
+  "version": "0.1.0",
+  "description": "Lint rules that keep tests switched on: no disabled or focused tests, across jest, vitest, node:test and Playwright. Works in ESLint and as an oxlint JS plugin.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "test-guard-count": "./bin/test-guard-count.js"
+  },
+  "files": ["src", "bin"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "lint": "oxlint src bin test"
+  },
+  "dependencies": {
+    "@typescript-eslint/parser": "8.59.0"
+  },
+  "devDependencies": {
+    "eslint": "9.39.2",
+    "oxlint": "1.90.0"
+  },
+  "peerDependencies": {
+    "eslint": ">=9"
+  },
+  "peerDependenciesMeta": {
+    "eslint": { "optional": true }
+  }
+}
