@@ -193,15 +193,17 @@ Entries are sorted by line and split by the rule's messageId. A fatal parse erro
 or bad arguments exits 2 and prints `{"file":"<path>","error":"<text>"}` (`file` is `null` for bad
 arguments).
 
-## Installing from a private git repository
+## Installing
+
+The package is not on npm; install it from a git tag:
 
 ```json
 {
   "devDependencies": {
-    "eslint-plugin-test-guard": "github:rsboarder/eslint-plugin-test-guard#v0.1.0"
+    "eslint-plugin-test-guard": "github:rsboarder/eslint-plugin-test-guard#v0.2.0"
   }
 }
 ```
 
-CI needs read access to the repository (a token or SSH key with read scope) so the package manager
-can fetch the git dependency. There is no build step: the package is plain ESM JavaScript.
+The repository is public, so pnpm resolves this to a tarball over HTTPS and CI needs no keys.
+There is no build step: the package is plain ESM JavaScript.
