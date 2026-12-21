@@ -1,4 +1,4 @@
-// expected-findings: 21
+// expected-findings: 31
 import { test, describe, it } from 'node:test';
 
 test.only('focused', () => {});
@@ -25,4 +25,21 @@ test('context', (t) => {
 test('bare skip in body', () => {
   test.skip();
 });
+describe.skip(suiteName, () => {});
+for (const c of cases) { it.skip(c.name, () => {}); }
+test('ctx message', (t) => { t.skip('message'); });
+test('helper boundary', () => {
+  if (cond) {
+    function helper() {
+      test.skip();
+    }
+    helper();
+  }
+});
+await test.step.skip('s', async () => {});
+test.fail.only('x', async () => {});
+test.only.for([1])('x', fn);
+test.describe.skip(() => { test('a', () => {}); });
+test.describe.fixme(() => {});
+test.skip('a', () => {}); test.skip('b', () => {}); // skip-reason: b
 test.only('focused despite reason', () => {}); // skip-reason: not for focused

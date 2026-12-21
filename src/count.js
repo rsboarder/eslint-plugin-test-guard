@@ -67,11 +67,16 @@ function buildConfig(filePath) {
 export function countDisabledTests(sourceText, filePath) {
   const absolutePath = resolve(filePath);
   const linter = new Linter({ cwd: parse(absolutePath).root });
-  const messages = linter.verify(sourceText, [buildConfig(filePath)], { filename: absolutePath });
+  // ESLint's default flat config ignores node_modules and .git; negated patterns
+  // re-include them so a path outside those defaults is still linted.
+  const config = [buildConfig(filePath), { ignores: ['!**/node_modules/**', '!**/.git/**'] }];
+  // allowInlineConfig: false — an eslint-disable comment in the counted file must not hide
+  // its own .skip or .only from the count.
+  const messages = linter.verify(sourceText, config, { filename: absolutePath, allowInlineConfig: false });
 
-  const fatalMessage = messages.find((message) => message.fatal);
-  if (fatalMessage) {
-    throw new Error(fatalMessage.message);
+  const invalidMessage = messages.find((message) => message.fatal || message.ruleId === null);
+  if (invalidMessage) {
+    throw new Error(invalidMessage.message);
   }
 
   const focused = [];

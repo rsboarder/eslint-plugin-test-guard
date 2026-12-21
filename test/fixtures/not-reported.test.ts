@@ -34,3 +34,31 @@ test('runtime skip in if', () => {
     return;
   }
 });
+test.info().attach('screenshot', { contentType: 'image/png' });
+test.step('later');
+context.prisma.user.findMany({ skip: args.skip });
+context.db.find({ skip: 10 });
+test('ctx condition', (ctx) => { ctx.skip(process.platform === 'win32'); });
+test('options condition', { skip: process.platform === 'win32' }, () => {});
+test.skip('multi line reason', () => { // skip-reason: flaky on CI
+  doWork();
+});
+test('shadowed context', (t) => {
+  t.plan(1);
+  items.forEach((t) => t.skip());
+});
+test('switch skip', () => {
+  switch (mode) {
+    case 'ci':
+      test.skip();
+      break;
+  }
+});
+test.skip(browserName === 'webkit', REASON);
+test.skip(cond, t('why'));
+test.skip(({ browserName }) => browserName === 'webkit');
+test('template reason', { skip: `flaky ${id}` }, () => {});
+test('destructured shadow', (t) => {
+  t.plan(1);
+  items.forEach(({ t }) => t.skip());
+});

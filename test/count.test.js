@@ -79,6 +79,41 @@ describe('countDisabledTests', () => {
     assert.throws(() => countDisabledTests('test(', 'broken.test.ts'), /Parsing error/);
   });
 
+  it('returns counts for a file with an eslint-disable comment', () => {
+    const source = "// eslint-disable-next-line no-console\nconsole.log(1);\ntest.only('x', () => {});";
+
+    const result = countDisabledTests(source, 'a.test.ts');
+
+    assert.deepEqual(result.focused.map((entry) => entry.line), [3]);
+    assert.deepEqual(result.disabled, []);
+  });
+
+  it('ignores eslint-disable comments that target the counted rule', () => {
+    const source = [
+      '/* eslint-disable */',
+      "test.only('x', () => {});",
+      "test.skip('y', () => {}); // eslint-disable-line test-guard/no-disabled-tests",
+    ].join('\n');
+
+    const result = countDisabledTests(source, 'a.test.ts');
+
+    assert.deepEqual(result.focused.map((entry) => entry.line), [2]);
+    assert.deepEqual(result.disabled.map((entry) => entry.line), [3]);
+  });
+
+  it('lints a path inside node_modules instead of returning empty', () => {
+    const result = countDisabledTests("test.only('x', () => {});", '/repo/node_modules/pkg/a.test.js');
+
+    assert.deepEqual(result.focused.map((entry) => entry.line), [1]);
+    assert.deepEqual(result.disabled, []);
+  });
+
+  it('lints a path inside .git instead of returning empty', () => {
+    const result = countDisabledTests("test.skip('x', () => {});", '/repo/.git/hooks/a.test.js');
+
+    assert.deepEqual(result.disabled.map((entry) => entry.line), [1]);
+  });
+
   it('throws on an unsupported file extension', () => {
     assert.throws(() => countDisabledTests("test.skip('x', () => {});", 'notes.txt'), /Unsupported file extension/);
   });

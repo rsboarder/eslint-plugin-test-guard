@@ -20,6 +20,11 @@ const ruleTester = new RuleTester({
 ruleTester.run('no-disabled-tests', rule, {
   valid: [
     "test('x', () => {});",
+    "it.each`\n  a\n  ${1}\n`('t $a', () => {});",
+    "context.db.transaction((tx) => { tx.skip(); });",
+    "it.helper((t) => { t.todo(); });",
+    "test('x', async () => { test.info().attach('log', { body: 'a' }); });",
+    "context.info().skip();",
     "describe('x', () => {});",
     "import { test, describe, it } from 'node:test';\ntest('x', () => {});",
     "test('x', { skip: false }, () => {});",
@@ -50,9 +55,55 @@ ruleTester.run('no-disabled-tests', rule, {
     "const xit = load();\nxit.foo();",
     "test('x', () => {\n  if (!isRecognitionVisible) {\n    test.skip();\n    return;\n  }\n});",
     "test('x', () => { if (cond) test.fixme(); });",
+    "test.info().attach('screenshot', { contentType: 'image/png' });",
+    "test.step('later');",
+    'context.prisma.user.findMany({ skip: args.skip });',
+    'context.db.find({ skip: 10 });',
+    "test('x', (ctx) => { ctx.skip(process.platform === 'win32'); });",
+    "test.skip(cond, 'reason');",
+    'test.skip(cond);',
+    "test('x', { skip: process.platform === 'win32' }, () => {});",
+    "test('x', { todo: someCondition }, () => {});",
+    "test('x', () => {\n  switch (mode) {\n    case 'ci':\n      test.skip();\n      break;\n  }\n});",
+    "test.skip('multi', () => { // skip-reason: flaky\n  doWork();\n});",
+    "// skip-reason: flaky\nexport default\ntest.skip('x', () => {});",
+    "// skip-reason: flaky\nexport const skipped = test.skip('x', () => {});",
+    "test('x', (t) => { items.forEach((t) => t.skip()); });",
+    "test('x', (a, t) => { t.skip(); });",
+    'test.skip(browserName === \'webkit\', REASON);',
+    "test.skip(cond, t('why'));",
+    "test.skip(({ browserName }) => browserName === 'webkit');",
+    'it.skip(c.name, runCase);',
+    'test(\'x\', { skip: `flaky ${id}` }, () => {});',
+    "test('x', (t) => { items.forEach(({ t }) => t.skip()); });",
+    "test('x', (t) => { items.forEach(([t]) => t.skip()); });",
     'obj.skip();',
   ],
   invalid: [
+    {
+      code: "suite.only('x', () => {});",
+      errors: [{ messageId: 'focused', data: { form: 'suite.only' }, line: 1 }],
+    },
+    {
+      code: "context.skip('x', () => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'context.skip' }, line: 1 }],
+    },
+    {
+      code: "test('x', async () => { test.info().skip(); });",
+      errors: [{ messageId: 'disabled', data: { form: 'test.info.skip' }, line: 1 }],
+    },
+    {
+      code: "describe.shuffle.only('x', () => {});",
+      errors: [{ messageId: 'focused', data: { form: 'describe.shuffle.only' }, line: 1 }],
+    },
+    {
+      code: "it.only.each`\n  a\n  ${1}\n`('t $a', () => {});",
+      errors: [{ messageId: 'focused', data: { form: 'it.only.each' }, line: 1 }],
+    },
+    {
+      code: "describe.skip.each`\n  a\n  ${1}\n`('d $a', () => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'describe.skip.each' }, line: 1 }],
+    },
     {
       code: "test.only('x', () => {});",
       errors: [{ messageId: 'focused', data: { form: 'test.only' }, line: 1 }],
@@ -88,6 +139,14 @@ ruleTester.run('no-disabled-tests', rule, {
     {
       code: "test.describe.only('x', () => {});",
       errors: [{ messageId: 'focused', data: { form: 'test.describe.only' }, line: 1 }],
+    },
+    {
+      code: "test.describe.serial.skip('x', () => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'test.describe.serial.skip' }, line: 1 }],
+    },
+    {
+      code: "it.concurrent.skip('x', () => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'it.concurrent.skip' }, line: 1 }],
     },
     {
       code: "fit('x', () => {});",
@@ -291,6 +350,78 @@ ruleTester.run('no-disabled-tests', rule, {
       code: "test('x', { todo: 'later, TASK-13' }, () => {});",
       options: [{ ignoreReasons: true }],
       errors: [{ messageId: 'disabled', data: { form: "test({ todo: 'later, TASK-13' })" }, line: 1, column: 13 }],
+    },
+    {
+      code: "test('x', (t) => { t.skip('message'); });",
+      errors: [{ messageId: 'disabled', data: { form: 't.skip' }, line: 1 }],
+    },
+    {
+      code: 'for (const c of cases) {\n  it.skip(c.name, () => {});\n}',
+      errors: [{ messageId: 'disabled', data: { form: 'it.skip' }, line: 2 }],
+    },
+    {
+      code: 'describe.skip(suiteName, () => {});',
+      errors: [{ messageId: 'disabled', data: { form: 'describe.skip' }, line: 1 }],
+    },
+    {
+      code: "test('x', { skip: process.platform === 'win32' }, () => {});",
+      options: [{ allowConditionalSkip: false }],
+      errors: [{ messageId: 'disabled', data: { form: "test({ skip: process.platform === 'win32' })" }, line: 1, column: 13 }],
+    },
+    {
+      code: "test('x', { todo: someCondition }, () => {});",
+      options: [{ allowConditionalSkip: false }],
+      errors: [{ messageId: 'disabled', data: { form: 'test({ todo: someCondition })' }, line: 1, column: 13 }],
+    },
+    {
+      code: "test('x', () => {\n  if (cond) {\n    function helper() {\n      test.skip();\n    }\n  }\n});",
+      errors: [{ messageId: 'disabled', data: { form: 'test.skip' }, line: 4 }],
+    },
+    {
+      code: "test('x', (t) => {\n  if (cond) {\n    function helper() {\n      t.skip();\n    }\n  }\n});",
+      errors: [{ messageId: 'disabled', data: { form: 't.skip' }, line: 4 }],
+    },
+    {
+      code: "test('x', () => {\n  switch (mode) {\n    case 'ci':\n      test.skip();\n      break;\n  }\n});",
+      options: [{ allowConditionalSkip: false }],
+      errors: [{ messageId: 'disabled', data: { form: 'test.skip' }, line: 4 }],
+    },
+    {
+      code: "test.skip('first', () => {}); // skip-reason: flaky\ntest.skip('second', () => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'test.skip' }, line: 2 }],
+    },
+    {
+      code: "await test.step.skip('s', async () => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'test.step.skip' }, line: 1 }],
+    },
+    {
+      code: "test.fail.only('x', async () => {});",
+      errors: [{ messageId: 'focused', data: { form: 'test.fail.only' }, line: 1 }],
+    },
+    {
+      code: "test.only.for([1])('x', fn);",
+      errors: [{ messageId: 'focused', data: { form: 'test.only.for' }, line: 1 }],
+    },
+    {
+      code: "test.describe.skip(() => { test('a', () => {}); });",
+      errors: [{ messageId: 'disabled', data: { form: 'test.describe.skip' }, line: 1 }],
+    },
+    {
+      code: "test.describe.fixme(() => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'test.describe.fixme' }, line: 1 }],
+    },
+    {
+      code: "describe.skip(() => {});",
+      errors: [{ messageId: 'disabled', data: { form: 'describe.skip' }, line: 1 }],
+    },
+    {
+      code: "test('x', { skip: `flaky ${id}` }, () => {});",
+      options: [{ ignoreReasons: true }],
+      errors: [{ messageId: 'disabled', data: { form: 'test({ skip: `flaky ${id}` })' }, line: 1, column: 13 }],
+    },
+    {
+      code: "test.skip('a', () => {}); test.skip('b', () => {}); // skip-reason: b",
+      errors: [{ messageId: 'disabled', data: { form: 'test.skip' }, line: 1, column: 1 }],
     },
   ],
 });
