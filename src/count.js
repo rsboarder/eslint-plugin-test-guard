@@ -3,10 +3,37 @@
 import { parse, resolve, extname } from 'node:path';
 import { Linter } from 'eslint';
 import tsParser from '@typescript-eslint/parser';
-import noDisabledTests from './rules/no-disabled-tests.js';
+import plugin, { NO_DISABLED_TESTS, PLUGIN_NAME } from './index.js';
+import { MESSAGE_ID_BY_KIND } from './rules/no-disabled-tests.js';
 
-const TS_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts']);
-const JS_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs']);
+function typescriptLanguageOptions(jsx) {
+  return {
+    parser: tsParser,
+    sourceType: 'module',
+    parserOptions: jsx ? { ecmaFeatures: { jsx: true } } : {},
+  };
+}
+
+function javascriptLanguageOptions() {
+  return {
+    ecmaVersion: 'latest',
+    sourceType: 'module',
+    parserOptions: { ecmaFeatures: { jsx: true } },
+  };
+}
+
+const LANGUAGE_OPTIONS_BY_EXTENSION = new Map([
+  ['.ts', () => typescriptLanguageOptions(false)],
+  ['.tsx', () => typescriptLanguageOptions(true)],
+  ['.mts', () => typescriptLanguageOptions(false)],
+  ['.cts', () => typescriptLanguageOptions(false)],
+  ['.js', javascriptLanguageOptions],
+  ['.jsx', javascriptLanguageOptions],
+  ['.mjs', javascriptLanguageOptions],
+  ['.cjs', javascriptLanguageOptions],
+]);
+
+const FILES = [...LANGUAGE_OPTIONS_BY_EXTENSION.keys()].map((extension) => `**/*${extension}`);
 
 /**
  * @typedef {Object} CountEntry
@@ -23,36 +50,19 @@ const JS_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs']);
 
 function buildConfig(filePath) {
   const extension = extname(filePath).toLowerCase();
-  let files;
-  let languageOptions;
-  if (TS_EXTENSIONS.has(extension)) {
-    files = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
-    languageOptions = {
-      parser: tsParser,
-      sourceType: 'module',
-      parserOptions: extension === '.tsx' ? { ecmaFeatures: { jsx: true } } : {},
-    };
-  } else if (JS_EXTENSIONS.has(extension)) {
-    files = ['**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'];
-    languageOptions = {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      parserOptions: { ecmaFeatures: { jsx: true } },
-    };
-  } else {
+  const createLanguageOptions = LANGUAGE_OPTIONS_BY_EXTENSION.get(extension);
+  if (!createLanguageOptions) {
     throw new Error(`Unsupported file extension: ${extension || '(none)'}`);
   }
 
   return {
-    files,
-    languageOptions,
+    files: FILES,
+    languageOptions: createLanguageOptions(),
     plugins: {
-      'test-guard': {
-        rules: { 'no-disabled-tests': noDisabledTests },
-      },
+      [PLUGIN_NAME]: plugin,
     },
     rules: {
-      'test-guard/no-disabled-tests': ['error', { ignoreReasons: true }],
+      [`${PLUGIN_NAME}/${NO_DISABLED_TESTS}`]: ['error', { ignoreReasons: true }],
     },
   };
 }
@@ -62,9 +72,10 @@ function buildConfig(filePath) {
  *
  * @param {string} sourceText
  * @param {string} filePath
+ * @param {Readonly<Record<string, string>>} [messageIdByKind]
  * @returns {CountResult}
  */
-export function countDisabledTests(sourceText, filePath) {
+export function countDisabledTests(sourceText, filePath, messageIdByKind = MESSAGE_ID_BY_KIND) {
   const absolutePath = resolve(filePath);
   const linter = new Linter({ cwd: parse(absolutePath).root });
   // ESLint's default flat config ignores node_modules and .git; negated patterns
@@ -79,15 +90,21 @@ export function countDisabledTests(sourceText, filePath) {
     throw new Error(invalidMessage.message);
   }
 
+  /** @type {CountEntry[]} */
   const focused = [];
+  /** @type {CountEntry[]} */
   const disabled = [];
+  /** @type {Map<string, CountEntry[]>} */
+  const bucketByMessageId = new Map([
+    [messageIdByKind.FOCUSED, focused],
+    [messageIdByKind.DISABLED, disabled],
+  ]);
   for (const message of messages) {
-    const entry = { line: message.line, message: message.message };
-    if (message.messageId === 'focused') {
-      focused.push(entry);
-    } else if (message.messageId === 'disabled') {
-      disabled.push(entry);
+    const bucket = bucketByMessageId.get(message.messageId);
+    if (!bucket) {
+      throw new Error(`Unexpected rule messageId: ${String(message.messageId)}`);
     }
+    bucket.push({ line: message.line, message: message.message });
   }
 
   const byLine = (a, b) => a.line - b.line;

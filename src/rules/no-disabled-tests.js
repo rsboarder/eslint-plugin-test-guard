@@ -19,6 +19,12 @@ const FindingKind = Object.freeze({
   DISABLED: 'DISABLED',
 });
 
+/** @type {Readonly<Record<FindingKind, string>>} */
+export const MESSAGE_ID_BY_KIND = Object.freeze({
+  [FindingKind.FOCUSED]: 'focused',
+  [FindingKind.DISABLED]: 'disabled',
+});
+
 const TEST_ROOTS = new Set(['test', 'it', 'describe', 'suite', 'context']);
 const TEST_MODIFIERS = new Set([
   'only',
@@ -522,7 +528,7 @@ export default {
         }
         context.report({
           node: finding.node,
-          messageId: finding.kind === FindingKind.FOCUSED ? 'focused' : 'disabled',
+          messageId: MESSAGE_ID_BY_KIND[finding.kind],
           data: { form: finding.form },
         });
       }

@@ -118,6 +118,21 @@ describe('countDisabledTests', () => {
     assert.throws(() => countDisabledTests("test.skip('x', () => {});", 'notes.txt'), /Unsupported file extension/);
   });
 
+  it('throws when the rule reports a messageId unknown to the kind mapping', () => {
+    const source = "test.only('focused', () => {});";
+
+    assert.throws(() => countDisabledTests(source, 'a.test.ts', { FOCUSED: 'renamed-focus', DISABLED: 'renamed-disabled' }));
+  });
+
+  it('still counts a known messageId when the other bucket is renamed', () => {
+    const source = "test.skip('skipped', () => {});";
+
+    const result = countDisabledTests(source, 'a.test.ts', { FOCUSED: 'renamed-focus', DISABLED: 'disabled' });
+
+    assert.deepEqual(result.focused, []);
+    assert.deepEqual(result.disabled.map((entry) => entry.line), [1]);
+  });
+
   describe('every supported extension', () => {
     const source = "test.only('a', () => {});\nit.skip('b', () => {});\nxdescribe('c', () => {});\nfit('d', () => {});\n";
 
