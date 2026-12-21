@@ -295,17 +295,58 @@ function functionBindsParameter(fn, name) {
   return fn.params.some((parameter) => patternBindsName(parameter, name));
 }
 
-function isTestCallback(fn, paramName) {
-  if (!fn.parent || fn.parent.type !== 'CallExpression' || !fn.parent.arguments.includes(fn)) {
-    return false;
+/**
+ * Describes `<p>.<property>(...)` when the callee is a member call on an identifier.
+ */
+function getContextMemberCall(node) {
+  const callee = node.callee;
+  if (callee.type !== 'MemberExpression') {
+    return null;
   }
-  const chain = parseCalleeChain(fn.parent.callee);
-  const firstParameter = fn.params[0];
-  return Boolean(chain && isTestCallChain(chain) && firstParameter && firstParameter.type === 'Identifier' && firstParameter.name === paramName);
+  const parameter = callee.object;
+  if (parameter.type !== 'Identifier') {
+    return null;
+  }
+  const propertyName = getMemberPropertyName(callee);
+  if (propertyName === null) {
+    return null;
+  }
+  return { parameterName: parameter.name, propertyName };
 }
 
 /**
- * Finds the test callback that owns `<paramName>.skip(...)` / `<paramName>.todo(...)`.
+ * True when the call declares a test: a known test chain, or a `node:test` subtest
+ * `<p>.test(...)` on a test-callback parameter.
+ */
+function isTestDeclarationCall(callNode, fn) {
+  if (!callNode.arguments.includes(fn)) {
+    return false;
+  }
+  const chain = parseCalleeChain(callNode.callee);
+  if (chain && isTestCallChain(chain)) {
+    return true;
+  }
+  const contextCall = getContextMemberCall(callNode);
+  if (!contextCall || contextCall.propertyName !== 'test') {
+    return false;
+  }
+  return findContextSkipInfo(callNode, contextCall.parameterName) !== null;
+}
+
+function isTestCallback(fn, paramName) {
+  if (!fn.parent || fn.parent.type !== 'CallExpression') {
+    return false;
+  }
+  const firstParameter = fn.params[0];
+  if (!firstParameter || firstParameter.type !== 'Identifier' || firstParameter.name !== paramName) {
+    return false;
+  }
+  return isTestDeclarationCall(fn.parent, fn);
+}
+
+/**
+ * Finds the test callback that owns `<paramName>.skip(...)`, `<paramName>.todo(...)`
+ * or `<paramName>.test(...)`.
  * The walk stops at the first function that binds the parameter name: a shadowing
  * callback is not the test callback.
  */
@@ -434,27 +475,29 @@ function collectOptionsFindings(node, chainName, sourceCode) {
 }
 
 /**
+ * Findings for calls on a test-callback parameter: `<p>.skip(...)` / `<p>.todo(...)`
+ * and the options of a `node:test` subtest declaration `<p>.test(title, options, fn)`.
+ *
  * @returns {Finding[]}
  */
-function collectContextSkipFindings(node) {
-  const callee = node.callee;
-  if (callee.type !== 'MemberExpression') {
+function collectContextFindings(node, sourceCode) {
+  const contextCall = getContextMemberCall(node);
+  if (!contextCall) {
     return [];
   }
-  const parameter = callee.object;
-  if (parameter.type !== 'Identifier') {
+  const { parameterName, propertyName } = contextCall;
+  const isSubtest = propertyName === 'test';
+  if (!isSubtest && !CONTEXT_SKIP_PROPERTIES.has(propertyName)) {
     return [];
   }
-  const propertyName = getMemberPropertyName(callee);
-  if (!CONTEXT_SKIP_PROPERTIES.has(propertyName)) {
+  if (!findContextSkipInfo(node, parameterName)) {
     return [];
   }
-  const contextSkipInfo = findContextSkipInfo(node, parameter.name);
-  if (!contextSkipInfo) {
-    return [];
+  if (isSubtest) {
+    return collectOptionsFindings(node, `${parameterName}.test`, sourceCode);
   }
   return [
-    createFinding(FindingKind.DISABLED, node, `${parameter.name}.${propertyName}`, {
+    createFinding(FindingKind.DISABLED, node, `${parameterName}.${propertyName}`, {
       conditional: isRuntimeSkipConditional(node),
     }),
   ];
@@ -547,7 +590,7 @@ export default {
           ]);
           return;
         }
-        reportFindings(node, collectContextSkipFindings(node));
+        reportFindings(node, collectContextFindings(node, sourceCode));
       },
     };
   },

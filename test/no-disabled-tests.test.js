@@ -78,6 +78,13 @@ ruleTester.run('no-disabled-tests', rule, {
     "test('x', (t) => { items.forEach(({ t }) => t.skip()); });",
     "test('x', (t) => { items.forEach(([t]) => t.skip()); });",
     'obj.skip();',
+    "test('p', async (t) => { await t.test('s', () => {}); });",
+    "test('p', async (t) => { await t.test('s', { skip: false }, () => {}); });",
+    "test('p', async (t) => { await t.test('s', { skip: 'flaky, TASK-1' }, () => {}); });",
+    "helpers.test('s', { only: true }, () => {});",
+    "test('p', async (t) => { await t.test('s', async (t2) => { await t2.test('x', () => {}); }); });",
+    "test('p', async (t) => { items.forEach((t) => t.test('s', { only: true }, () => {})); });",
+    "test('x', (a, t) => { t.test('s', { only: true }, () => {}); });",
   ],
   invalid: [
     {
@@ -422,6 +429,27 @@ ruleTester.run('no-disabled-tests', rule, {
     {
       code: "test.skip('a', () => {}); test.skip('b', () => {}); // skip-reason: b",
       errors: [{ messageId: 'disabled', data: { form: 'test.skip' }, line: 1, column: 1 }],
+    },
+    {
+      code: "test('p', async (t) => { await t.test('s', { only: true }, () => {}); });",
+      errors: [{ messageId: 'focused', data: { form: 't.test({ only: true })' }, line: 1 }],
+    },
+    {
+      code: "test('p', async (t) => { await t.test('s', { skip: true }, () => {}); });",
+      errors: [{ messageId: 'disabled', data: { form: 't.test({ skip: true })' }, line: 1 }],
+    },
+    {
+      code: "test('p', async (t) => { await t.test('s', { todo: true }); });",
+      errors: [{ messageId: 'disabled', data: { form: 't.test({ todo: true })' }, line: 1 }],
+    },
+    {
+      code: "test('p', async (t) => { await t.test('s', async (t2) => { await t2.test('x', { only: true }, () => {}); }); });",
+      errors: [{ messageId: 'focused', data: { form: 't2.test({ only: true })' }, line: 1 }],
+    },
+    {
+      code: "test('p', async (t) => { await t.test('s', { skip: 'flaky, TASK-1' }, () => {}); });",
+      options: [{ ignoreReasons: true }],
+      errors: [{ messageId: 'disabled', data: { form: "t.test({ skip: 'flaky, TASK-1' })" }, line: 1 }],
     },
   ],
 });

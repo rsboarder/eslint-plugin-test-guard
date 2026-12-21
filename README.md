@@ -29,6 +29,12 @@ skips. Anything else (`test.info().attach(...)`,
 `context.db.find({ skip: 10 })`) is not a test call. `test.step(...)` is a Playwright step, not a
 test declaration; its `.skip` / `.fixme` forms are reported.
 
+`node:test` subtests declared through the test context are checked too: `t.test(title, options, fn)`,
+where `t` is the first parameter of a test callback, takes the same options as any other declaration —
+`{ only: true }` is FOCUSED, `{ skip: true }` / `{ todo: true }` are DISABLED (excused like other
+options findings), and `{ skip: false }` or no options is not reported. Nested subtests are resolved
+through their own context parameter.
+
 Findings have two kinds:
 
 ### FOCUSED — always reported, never excused by a reason
@@ -37,7 +43,7 @@ Findings have two kinds:
 | --- | --- |
 | `.only` chain property | `test.only('x', fn)`, `test.describe.only('x', fn)`, `it.only.each([...])('x', fn)` |
 | focused globals | `fit('x', fn)`, `ftest('x', fn)`, `fdescribe('x', fn)` |
-| options `only` not `false` | `test('x', { only: true }, fn)`, `test('x', { only: 'why' }, fn)` |
+| options `only` not `false` | `test('x', { only: true }, fn)`, `test('x', { only: 'why' }, fn)`, `t.test('s', { only: true }, fn)` |
 
 ### DISABLED — reported unless excused by a reason
 
@@ -45,7 +51,7 @@ Findings have two kinds:
 | --- | --- |
 | `.skip`, `.todo`, `.fixme`, `.skipIf` chain property | `test.skip('x', fn)`, `it.todo('x')`, `test.fixme('x', fn)`, `test.skipIf(cond)('x', fn)` |
 | disabled globals | `xit('x', fn)`, `xtest('x', fn)`, `xdescribe('x', fn)` |
-| options `skip` / `todo` not `false` | `test('x', { skip: true }, fn)`, `test('x', { todo: true }, fn)`, `test('x', { skip: '' }, fn)` |
+| options `skip` / `todo` not `false` | `test('x', { skip: true }, fn)`, `test('x', { todo: true }, fn)`, `test('x', { skip: '' }, fn)`, `t.test('s', { skip: true }, fn)`, `t.test('s', { todo: true })` |
 | declaration without a body | `test('later')`, `it(\`later\`)`, `test('later', { timeout: 5 })` |
 | skipped declaration with a non-literal title | `it.skip(c.name, fn)`, `describe.skip(suiteName, fn)` |
 | skipped anonymous describe | `test.describe.skip(() => { ... })`, `test.describe.fixme(() => {})` |
@@ -80,8 +86,7 @@ function (`test.describe.skip(() => { ... })`).
 Known gap: `it.skip(c.name, runCase)` — a non-literal title with the body passed by reference —
 is not recognized as a declaration and is treated as a runtime skip. The same holds with options in
 between (`test.skip(name, { timeout: 5 }, () => {})`). Also not seen: aliased imports
-(`import { test as base } ...; base.only(...)`) and `node:test` subtests through the context
-(`t.test('sub', { skip: true }, fn)`).
+(`import { test as base } ...; base.only(...)`).
 
 ## The `skip-reason:` convention
 
