@@ -117,4 +117,17 @@ describe('countDisabledTests', () => {
   it('throws on an unsupported file extension', () => {
     assert.throws(() => countDisabledTests("test.skip('x', () => {});", 'notes.txt'), /Unsupported file extension/);
   });
+
+  describe('every supported extension', () => {
+    const source = "test.only('a', () => {});\nit.skip('b', () => {});\nxdescribe('c', () => {});\nfit('d', () => {});\n";
+
+    for (const extension of ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']) {
+      it(`splits focused and disabled lines for a.test${extension}`, () => {
+        const result = countDisabledTests(source, `a.test${extension}`);
+
+        assert.deepEqual(result.focused.map((entry) => entry.line), [1, 4]);
+        assert.deepEqual(result.disabled.map((entry) => entry.line), [2, 3]);
+      });
+    }
+  });
 });
